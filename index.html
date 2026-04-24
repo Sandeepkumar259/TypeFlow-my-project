@@ -1,0 +1,872 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>TypeFlow — Loki</title>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Crimson+Pro:wght@300;400;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+ 
+    :root {
+      --clr-bg1: #0d0d12;
+      --clr-bg2: #13101a;
+      --clr-accent: #c9a96e;
+      --clr-accent2: #e8c99a;
+      --clr-text: #f0ede8;
+      --clr-muted: rgba(240,237,232,0.38);
+      --clr-glow: rgba(201,169,110,0.18);
+      --clr-progress: #c9a96e;
+    }
+ 
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: var(--clr-bg1);
+      touch-action: none;
+      font-family: 'Crimson Pro', Georgia, serif;
+    }
+ 
+    /* ── Noise grain overlay ── */
+    body::before {
+      content: '';
+      position: fixed; inset: 0;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+      pointer-events: none; z-index: 0; opacity: 0.5;
+    }
+ 
+    /* ── Ambient radial vignette ── */
+    body::after {
+      content: '';
+      position: fixed; inset: 0;
+      background: radial-gradient(ellipse 80% 70% at 50% 40%, transparent 30%, rgba(8,6,14,0.72) 100%);
+      pointer-events: none; z-index: 1;
+    }
+ 
+    /* ── Top progress bar ── */
+    #progressBar {
+      position: fixed; top: 0; left: 0; height: 2px;
+      background: linear-gradient(90deg, #c9a96e 0%, #f0d998 50%, #c9a96e 100%);
+      background-size: 300% 100%;
+      animation: shimmerBar 3s linear infinite;
+      transition: width 0.4s cubic-bezier(0.4,0,0.2,1);
+      z-index: 1000;
+      box-shadow: 0 0 12px rgba(201,169,110,0.6);
+    }
+    @keyframes shimmerBar {
+      0% { background-position: 0% 0%; }
+      100% { background-position: 300% 0%; }
+    }
+ 
+    /* ── Header HUD ── */
+    #hud {
+      position: fixed; top: 14px; left: 50%;
+      transform: translateX(-50%);
+      display: flex; align-items: center; gap: 18px;
+      z-index: 900;
+      opacity: 0;
+      animation: fadeInDown 1s ease 1.2s forwards;
+    }
+    @keyframes fadeInDown {
+      from { opacity: 0; transform: translateX(-50%) translateY(-8px); }
+      to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+    }
+    .hud-pill {
+      display: flex; align-items: center; gap: 7px;
+      background: rgba(255,255,255,0.05);
+      border: 0.5px solid rgba(201,169,110,0.25);
+      border-radius: 999px;
+      padding: 5px 14px;
+      font-family: 'Crimson Pro', serif;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      color: rgba(240,237,232,0.55);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .hud-dot {
+      width: 5px; height: 5px; border-radius: 50%;
+      background: var(--clr-accent);
+      animation: pulse 2s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.7); }
+    }
+    #pct-readout {
+      font-variant-numeric: tabular-nums;
+      color: var(--clr-accent);
+    }
+ 
+    /* ── Letter container ── */
+    #container {
+      position: relative;
+      width: 100%;
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 0 24px;
+      user-select: none; -webkit-user-select: none;
+      z-index: 10;
+    }
+ 
+    /* ── Individual letters ── */
+    .letter {
+      position: absolute; top: 0; left: 0;
+      will-change: transform;
+      font-family: 'Playfair Display', 'Georgia', serif;
+      font-size: 20px;
+      line-height: 1;
+      color: var(--clr-text);
+      pointer-events: none;
+      transition: color 0.2s, text-shadow 0.2s, filter 0.2s;
+    }
+    .letter.draggable {
+      pointer-events: auto;
+      cursor: grab;
+      z-index: 10;
+      touch-action: none;
+    }
+    .letter.dragging {
+      cursor: grabbing;
+      color: var(--clr-accent2);
+      text-shadow: 0 0 16px rgba(201,169,110,0.9), 0 0 40px rgba(201,169,110,0.4);
+      filter: brightness(1.3);
+      z-index: 999;
+    }
+    /* Unlocked but not dragging — subtle warmth */
+    .letter.free {
+      color: rgba(240,237,232,0.82);
+    }
+ 
+    /* ── Corner ornaments ── */
+    .ornament {
+      position: fixed;
+      pointer-events: none;
+      z-index: 2;
+      opacity: 0.18;
+    }
+    .ornament.tl { top: 18px; left: 18px; }
+    .ornament.tr { top: 18px; right: 18px; transform: scaleX(-1); }
+    .ornament.bl { bottom: 18px; left: 18px; transform: scaleY(-1); }
+    .ornament.br { bottom: 18px; right: 18px; transform: scale(-1,-1); }
+ 
+    /* ── Footer controls ── */
+    #footer {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      display: flex; align-items: center; justify-content: center; gap: 12px;
+      padding: 16px 24px 20px;
+      background: linear-gradient(to top, rgba(13,13,18,0.95) 60%, transparent);
+      z-index: 900;
+      opacity: 0;
+      animation: fadeInUp 1s ease 1.4s forwards;
+    }
+    @keyframes fadeInUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .ctrl-btn {
+      display: flex; align-items: center; gap: 7px;
+      background: rgba(255,255,255,0.04);
+      border: 0.5px solid rgba(201,169,110,0.2);
+      border-radius: 8px;
+      padding: 9px 18px;
+      font-family: 'Crimson Pro', serif;
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      color: rgba(240,237,232,0.5);
+      cursor: pointer;
+      transition: background 0.2s, border-color 0.2s, color 0.2s, transform 0.1s;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .ctrl-btn:hover {
+      background: rgba(201,169,110,0.1);
+      border-color: rgba(201,169,110,0.45);
+      color: var(--clr-accent2);
+    }
+    .ctrl-btn:active { transform: scale(0.96); }
+    .ctrl-btn .kbd {
+      font-size: 10px;
+      background: rgba(201,169,110,0.12);
+      border: 0.5px solid rgba(201,169,110,0.25);
+      border-radius: 4px;
+      padding: 1px 5px;
+      letter-spacing: 0.1em;
+      color: var(--clr-accent);
+    }
+    .ctrl-btn.active {
+      background: rgba(201,169,110,0.12);
+      border-color: rgba(201,169,110,0.5);
+      color: var(--clr-accent2);
+    }
+    .divider {
+      width: 0.5px; height: 22px;
+      background: rgba(201,169,110,0.15);
+    }
+ 
+    /* ── Toast messages ── */
+    #toast {
+      position: fixed; top: 56px; left: 50%;
+      transform: translateX(-50%) translateY(-4px);
+      background: rgba(201,169,110,0.12);
+      border: 0.5px solid rgba(201,169,110,0.35);
+      border-radius: 8px;
+      padding: 8px 18px;
+      font-family: 'Crimson Pro', serif;
+      font-size: 13px;
+      letter-spacing: 0.06em;
+      color: var(--clr-accent2);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 1001;
+      transition: opacity 0.3s, transform 0.3s;
+      white-space: nowrap;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+ 
+    /* ── Drag trail (canvas) ── */
+    #trailCanvas {
+      position: fixed; inset: 0;
+      pointer-events: none;
+      z-index: 5;
+    }
+ 
+    /* ── Particle canvas ── */
+    #particleCanvas {
+      position: fixed; inset: 0;
+      pointer-events: none;
+      z-index: 20;
+    }
+ 
+    @keyframes ripple {
+      to { transform: scale(2.5); opacity: 0; }
+    }
+ 
+    /* ── Page‑load fade ── */
+    #loader {
+      position: fixed; inset: 0;
+      background: var(--clr-bg1);
+      z-index: 9999;
+      display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px;
+      transition: opacity 0.8s ease 0.2s;
+    }
+    #loader.hidden { opacity: 0; pointer-events: none; }
+    .loader-title {
+      font-family: 'Playfair Display', serif;
+      font-size: 28px;
+      color: var(--clr-accent);
+      letter-spacing: 0.15em;
+      opacity: 0;
+      animation: fadeInUp 0.8s ease 0.3s forwards;
+    }
+    .loader-sub {
+      font-family: 'Crimson Pro', serif;
+      font-size: 13px;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: rgba(240,237,232,0.35);
+      opacity: 0;
+      animation: fadeInUp 0.8s ease 0.55s forwards;
+    }
+    .loader-bar {
+      width: 120px; height: 1px;
+      background: rgba(201,169,110,0.15);
+      border-radius: 999px;
+      overflow: hidden;
+      opacity: 0;
+      animation: fadeInUp 0.8s ease 0.4s forwards;
+    }
+    .loader-bar-fill {
+      height: 100%;
+      background: var(--clr-accent);
+      width: 0%;
+      animation: loadFill 1.2s ease 0.6s forwards;
+    }
+    @keyframes loadFill { to { width: 100%; } }
+  </style>
+</head>
+<body>
+ 
+<!-- Loader -->
+<div id="loader">
+  <div class="loader-title">TypeFlow</div>
+  <div class="loader-bar"><div class="loader-bar-fill"></div></div>
+  <div class="loader-sub">Initialising physics</div>
+</div>
+ 
+<!-- Grain + corner ornaments -->
+<svg class="ornament tl" width="48" height="48" viewBox="0 0 48 48" fill="none">
+  <path d="M2 46 L2 2 L46 2" stroke="#c9a96e" stroke-width="1" fill="none"/>
+  <path d="M2 20 L2 2 L20 2" stroke="#c9a96e" stroke-width="0.5" fill="none" opacity="0.5"/>
+</svg>
+<svg class="ornament tr" width="48" height="48" viewBox="0 0 48 48" fill="none">
+  <path d="M2 46 L2 2 L46 2" stroke="#c9a96e" stroke-width="1" fill="none"/>
+  <path d="M2 20 L2 2 L20 2" stroke="#c9a96e" stroke-width="0.5" fill="none" opacity="0.5"/>
+</svg>
+<svg class="ornament bl" width="48" height="48" viewBox="0 0 48 48" fill="none">
+  <path d="M2 46 L2 2 L46 2" stroke="#c9a96e" stroke-width="1" fill="none"/>
+  <path d="M2 20 L2 2 L20 2" stroke="#c9a96e" stroke-width="0.5" fill="none" opacity="0.5"/>
+</svg>
+<svg class="ornament br" width="48" height="48" viewBox="0 0 48 48" fill="none">
+  <path d="M2 46 L2 2 L46 2" stroke="#c9a96e" stroke-width="1" fill="none"/>
+  <path d="M2 20 L2 2 L20 2" stroke="#c9a96e" stroke-width="0.5" fill="none" opacity="0.5"/>
+</svg>
+ 
+<!-- HUD -->
+<div id="hud">
+  <div class="hud-pill">
+    <div class="hud-dot"></div>
+    TypeFlow
+  </div>
+  <div class="hud-pill">
+    Unraveled: <span id="pct-readout" style="margin-left:4px;">0%</span>
+  </div>
+</div>
+ 
+<!-- Progress bar -->
+<div id="progressBar" style="width:0%"></div>
+ 
+<!-- Toast -->
+<div id="toast"></div>
+ 
+<!-- Trail + Particle canvases -->
+<canvas id="trailCanvas"></canvas>
+<canvas id="particleCanvas"></canvas>
+ 
+<!-- Letter container -->
+<div id="container"></div>
+ 
+<!-- Footer controls -->
+<div id="footer">
+  <button class="ctrl-btn" id="btnGravity">
+    <span id="gravIcon">↓</span> Gravity <span class="kbd">F</span>
+  </button>
+  <div class="divider"></div>
+  <button class="ctrl-btn" id="btnReset">
+    ↺ Reset <span class="kbd">R</span>
+  </button>
+  <div class="divider"></div>
+  <button class="ctrl-btn" id="btnUnravelAll">
+    ✦ Unravel All <span class="kbd">U</span>
+  </button>
+</div>
+ 
+<script>
+/* ───────────────────────────────────────────────
+   CANVAS SETUP
+─────────────────────────────────────────────── */
+const trailCanvas = document.getElementById('trailCanvas');
+const trailCtx = trailCanvas.getContext('2d');
+const partCanvas = document.getElementById('particleCanvas');
+const partCtx = partCanvas.getContext('2d');
+ 
+function resizeCanvases() {
+  trailCanvas.width = partCanvas.width = window.innerWidth;
+  trailCanvas.height = partCanvas.height = window.innerHeight;
+}
+resizeCanvases();
+window.addEventListener('resize', resizeCanvases);
+ 
+/* ───────────────────────────────────────────────
+   TRAIL SYSTEM
+─────────────────────────────────────────────── */
+const trails = new Map(); // pointerId -> [{x,y,t}]
+ 
+function drawTrails() {
+  trailCtx.clearRect(0, 0, trailCanvas.width, trailCanvas.height);
+  const now = performance.now();
+  for (const [pid, pts] of trails) {
+    const alive = pts.filter(p => now - p.t < 600);
+    if (alive.length < 2) { if (!alive.length) trails.delete(pid); continue; }
+    trails.set(pid, alive);
+    for (let i = 1; i < alive.length; i++) {
+      const age = (now - alive[i].t) / 600;
+      const alpha = Math.max(0, 1 - age) * 0.35;
+      trailCtx.beginPath();
+      trailCtx.moveTo(alive[i-1].x, alive[i-1].y);
+      trailCtx.lineTo(alive[i].x, alive[i].y);
+      trailCtx.strokeStyle = `rgba(201,169,110,${alpha})`;
+      trailCtx.lineWidth = 1.5 * (1 - age);
+      trailCtx.lineCap = 'round';
+      trailCtx.stroke();
+    }
+  }
+}
+ 
+/* ───────────────────────────────────────────────
+   PARTICLE SYSTEM
+─────────────────────────────────────────────── */
+const particles = [];
+ 
+function spawnParticles(x, y, count = 10) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1.5 + Math.random() * 3;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 1,
+      decay: 0.025 + Math.random() * 0.025,
+      r: 1.5 + Math.random() * 2.5,
+      gold: Math.random() > 0.4,
+    });
+  }
+}
+ 
+function spawnChainBreak(x, y) {
+  for (let i = 0; i < 16; i++) {
+    const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.4;
+    const speed = 2 + Math.random() * 5;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 1,
+      decay: 0.018 + Math.random() * 0.02,
+      r: 2 + Math.random() * 3,
+      gold: true,
+    });
+  }
+}
+ 
+function updateParticles() {
+  partCtx.clearRect(0, 0, partCanvas.width, partCanvas.height);
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy;
+    p.vy += 0.06;
+    p.vx *= 0.97; p.vy *= 0.97;
+    p.life -= p.decay;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    partCtx.beginPath();
+    partCtx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+    const col = p.gold ? `rgba(201,169,110,${p.life * 0.8})` : `rgba(240,237,232,${p.life * 0.5})`;
+    partCtx.fillStyle = col;
+    partCtx.fill();
+  }
+}
+ 
+/* ───────────────────────────────────────────────
+   TOAST
+─────────────────────────────────────────────── */
+let toastTimer;
+function showToast(msg, duration = 2200) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), duration);
+}
+ 
+/* ───────────────────────────────────────────────
+   TEXT & PHYSICS CORE
+─────────────────────────────────────────────── */
+const FULL_TEXT = "I am a Computer Science student specialising in Artificial Intelligence and Machine Learning. I enjoy building interactive and creative web applications that solve real-world problems. My focus is on continuously improving my technical skills and learning new technologies. I believe in consistency, innovation, and teamwork. This website reflects my journey and passion for technology.";
+const SHORT_TEXT = "AI & ML student building creative projects and improving skills every day.";
+const TEXT = window.innerWidth < 600 ? SHORT_TEXT : FULL_TEXT;
+const FONT = '20px "Playfair Display", Georgia, serif';
+const LINE_HEIGHT = 30;
+const CONSTRAINT_DIST = 1.2;
+const UNLOCK_THRESHOLD = 1;
+const ITERATIONS = 12;
+const DAMPING = 0.97;
+const GRAVITY_STRENGTH = 0.15;
+ 
+let gravityOn = true;
+let unraveling = false;
+let unravelIdx = -1;
+let unravelSpeed = 1;
+ 
+const container = document.getElementById('container');
+const measureCtx = document.createElement('canvas').getContext('2d');
+measureCtx.font = FONT;
+ 
+const MARGIN = 24;
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const allGraphemes = [...segmenter.segment(TEXT)].map(s => s.segment);
+const graphemeWidths = allGraphemes.map(g => measureCtx.measureText(g).width);
+ 
+function getMaxWidth() {
+  return container.getBoundingClientRect().width - MARGIN * 2;
+}
+ 
+function layoutPositions(maxWidth) {
+  const rawPositions = [];
+  let x = 0, lineY = 0;
+  for (let gi = 0; gi < allGraphemes.length; gi++) {
+    const g = allGraphemes[gi];
+    const w = graphemeWidths[gi];
+    if (g === ' ' && x > 0) {
+      let wordW = 0;
+      for (let j = gi + 1; j < allGraphemes.length && allGraphemes[j] !== ' '; j++) {
+        wordW += graphemeWidths[j];
+      }
+      if (x + w + wordW > maxWidth) {
+        rawPositions.push({ x: x + MARGIN, y: lineY, w });
+        x = 0; lineY += LINE_HEIGHT; continue;
+      }
+    }
+    rawPositions.push({ x: x + MARGIN, y: lineY, w });
+    x += w;
+  }
+  const totalHeight = lineY + LINE_HEIGHT;
+  const viewportHeight = window.innerHeight;
+  const cRect = container.getBoundingClientRect();
+  const offsetY = Math.max(0, (viewportHeight - cRect.top - totalHeight) * 0.3);
+  return rawPositions.map(p => ({ x: p.x, y: p.y + offsetY, w: p.w }));
+}
+ 
+function buildZigzagMapping(maxWidth) {
+  const linesMap = [];
+  let x = 0, lineIdx = 0, lineGraphemes = [];
+  for (let gi = 0; gi < allGraphemes.length; gi++) {
+    const g = allGraphemes[gi];
+    const w = graphemeWidths[gi];
+    if (g === ' ' && x > 0) {
+      let wordW = 0;
+      for (let j = gi + 1; j < allGraphemes.length && allGraphemes[j] !== ' '; j++) {
+        wordW += graphemeWidths[j];
+      }
+      if (x + w + wordW > maxWidth) {
+        linesMap.push([...lineGraphemes]);
+        lineGraphemes = []; x = 0;
+        lineGraphemes.push(gi); x += w; continue;
+      }
+    }
+    lineGraphemes.push(gi); x += w;
+  }
+  if (lineGraphemes.length) linesMap.push(lineGraphemes);
+  const lastLineIdx = linesMap.length - 1;
+  const needFlip = lastLineIdx % 2 === 1;
+  const stringOrder = [];
+  for (let li = 0; li < linesMap.length; li++) {
+    const reversed = needFlip ? (li % 2 === 0) : (li % 2 === 1);
+    stringOrder.push(...(reversed ? [...linesMap[li]].reverse() : linesMap[li]));
+  }
+  return stringOrder;
+}
+ 
+let positions = layoutPositions(getMaxWidth());
+const stringOrder = buildZigzagMapping(getMaxWidth());
+ 
+const letters = stringOrder.map(ri => {
+  const p = positions[ri];
+  return { ch: allGraphemes[ri], w: p.w, x: p.x, y: p.y, ox: p.x, oy: p.y, px: p.x, py: p.y, readingIdx: ri, locked: true };
+});
+ 
+function computeRestLengths() {
+  return letters.slice(0, -1).map((a, i) => {
+    const b = letters[i + 1];
+    return Math.hypot((b.ox + b.w/2)-(a.ox + a.w/2), (b.oy + LINE_HEIGHT/2)-(a.oy + LINE_HEIGHT/2)) * CONSTRAINT_DIST;
+  });
+}
+let restLengths = computeRestLengths();
+ 
+/* DOM elements */
+const els = letters.map(l => {
+  const span = document.createElement('span');
+  span.className = 'letter';
+  span.textContent = l.ch;
+  container.appendChild(span);
+  return span;
+});
+ 
+/* Unlock last 6 */
+const lastIdx = letters.length - 1;
+for (let i = lastIdx; i > lastIdx - 6; i--) {
+  letters[i].locked = false;
+  els[i].classList.add('draggable');
+}
+ 
+/* Drag hint */
+const hint = document.createElement('div');
+hint.style.cssText = 'position:absolute;top:0;left:0;font-family:"Crimson Pro",serif;font-size:11px;letter-spacing:0.15em;text-transform:uppercase;color:rgba(201,169,110,0.6);opacity:0;transition:opacity 0.8s;pointer-events:none;white-space:nowrap;';
+hint.textContent = '✦ drag to unravel';
+container.appendChild(hint);
+function positionHint() {
+  const last = letters[lastIdx];
+  hint.style.transform = `translate(${last.ox - 10}px, ${last.oy + LINE_HEIGHT + 6}px)`;
+}
+positionHint();
+setTimeout(() => { hint.style.opacity = '1'; }, 1200);
+ 
+/* Resize */
+window.addEventListener('resize', () => {
+  const np = layoutPositions(getMaxWidth());
+  for (let i = 0; i < letters.length; i++) {
+    const p = np[letters[i].readingIdx];
+    if (letters[i].locked) {
+      letters[i].x = letters[i].y = letters[i].ox = letters[i].oy = letters[i].px = letters[i].py = 0;
+      Object.assign(letters[i], { x: p.x, y: p.y, ox: p.x, oy: p.y, px: p.x, py: p.y });
+    } else {
+      letters[i].ox = p.x; letters[i].oy = p.y;
+    }
+  }
+  positionHint();
+});
+ 
+/* ───────────────────────────────────────────────
+   DRAG
+─────────────────────────────────────────────── */
+const drags = new Map();
+function isDragged(idx) { for (const d of drags.values()) if (d.idx === idx) return true; return false; }
+ 
+container.addEventListener('pointerdown', e => {
+  const idx = els.indexOf(e.target);
+  if (idx === -1 || letters[idx].locked || isDragged(idx)) return;
+  if (e.pointerType === 'touch') {
+    const circle = document.createElement('div');
+    circle.style.cssText = `position:fixed;width:44px;height:44px;border:1px solid rgba(201,169,110,0.5);border-radius:50%;pointer-events:none;left:${e.clientX-22}px;top:${e.clientY-22}px;animation:ripple 0.5s ease-out forwards;`;
+    document.body.appendChild(circle);
+    setTimeout(() => circle.remove(), 500);
+  }
+  const rect = container.getBoundingClientRect();
+  drags.set(e.pointerId, { idx, offsetX: e.clientX - rect.left - letters[idx].x, offsetY: e.clientY - rect.top - letters[idx].y });
+  els[idx].classList.add('dragging');
+  trails.set(e.pointerId, []);
+  e.target.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+ 
+window.addEventListener('pointermove', e => {
+  const d = drags.get(e.pointerId);
+  if (!d) return;
+  const rect = container.getBoundingClientRect();
+  const l = letters[d.idx];
+  l.x = e.clientX - rect.left - d.offsetX;
+  l.y = e.clientY - rect.top - d.offsetY;
+  l.px = l.x; l.py = l.y; l.locked = false;
+  const tr = trails.get(e.pointerId) || [];
+  tr.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+  trails.set(e.pointerId, tr);
+});
+ 
+window.addEventListener('pointerup', e => {
+  const d = drags.get(e.pointerId);
+  if (!d) return;
+  els[d.idx].classList.remove('dragging');
+  drags.delete(e.pointerId);
+});
+window.addEventListener('pointercancel', e => {
+  const d = drags.get(e.pointerId);
+  if (!d) return;
+  els[d.idx].classList.remove('dragging');
+  drags.delete(e.pointerId);
+});
+ 
+/* ───────────────────────────────────────────────
+   CONTROLS
+─────────────────────────────────────────────── */
+function toggleGravity() {
+  gravityOn = !gravityOn;
+  const btn = document.getElementById('btnGravity');
+  document.getElementById('gravIcon').textContent = gravityOn ? '↓' : '↑';
+  btn.classList.toggle('active', !gravityOn);
+  if (gravityOn && !unraveling) {
+    unraveling = true;
+    hint.style.opacity = '0';
+    unravelIdx = letters.length - 1;
+    while (unravelIdx >= 0 && !letters[unravelIdx].locked) unravelIdx--;
+    showToast('Unravelling…');
+  }
+  if (!gravityOn) showToast('Gravity off — letters float');
+}
+ 
+function resetAll() {
+  unraveling = false;
+  gravityOn = true;
+  document.getElementById('gravIcon').textContent = '↓';
+  document.getElementById('btnGravity').classList.remove('active');
+  const np = layoutPositions(getMaxWidth());
+  for (let i = 0; i < letters.length; i++) {
+    const p = np[letters[i].readingIdx];
+    Object.assign(letters[i], { x: p.x, y: p.y, ox: p.x, oy: p.y, px: p.x, py: p.y, locked: true });
+    els[i].classList.remove('draggable', 'free');
+  }
+  for (let i = lastIdx; i > lastIdx - 6; i--) {
+    letters[i].locked = false;
+    els[i].classList.add('draggable');
+  }
+  hint.style.opacity = '1';
+  drags.clear();
+  showToast('Reset — back to the beginning');
+}
+ 
+function unravelAll() {
+  hint.style.opacity = '0';
+  unraveling = true;
+  unravelIdx = letters.length - 1;
+  unravelSpeed = 3;
+  while (unravelIdx >= 0 && !letters[unravelIdx].locked) unravelIdx--;
+  showToast('Releasing all letters…');
+}
+ 
+document.getElementById('btnGravity').addEventListener('click', toggleGravity);
+document.getElementById('btnReset').addEventListener('click', resetAll);
+document.getElementById('btnUnravelAll').addEventListener('click', unravelAll);
+ 
+window.addEventListener('keydown', e => {
+  if (e.key === 'f' || e.key === 'F') toggleGravity();
+  if (e.key === 'r' || e.key === 'R') resetAll();
+  if (e.key === 'u' || e.key === 'U') unravelAll();
+});
+ 
+/* ───────────────────────────────────────────────
+   PHYSICS
+─────────────────────────────────────────────── */
+function simulate() {
+  if (unraveling) {
+    if (!gravityOn || unravelIdx < 0) {
+      unraveling = false; unravelSpeed = 1;
+    } else {
+      for (let s = 0; s < (unravelSpeed || 1); s++) {
+        if (unravelIdx < 0) break;
+        if (letters[unravelIdx].locked) {
+          const l = letters[unravelIdx];
+          l.locked = false;
+          l.px = l.x; l.py = l.y - 0.5;
+          const rect = container.getBoundingClientRect();
+          spawnChainBreak(l.x + rect.left + l.w/2, l.y + rect.top + LINE_HEIGHT/2);
+          unravelIdx--;
+        } else {
+          unravelIdx--;
+        }
+      }
+    }
+  }
+ 
+  for (let i = letters.length - 2; i >= 0; i--) {
+    if (letters[i].locked && !letters[i+1].locked) {
+      const a = letters[i], b = letters[i+1];
+      const dx = (b.x + b.w/2) - (a.ox + a.w/2);
+      const dy = (b.y + LINE_HEIGHT/2) - (a.oy + LINE_HEIGHT/2);
+      if (Math.hypot(dx, dy) > restLengths[i] + UNLOCK_THRESHOLD) {
+        a.locked = false; a.px = a.x; a.py = a.y;
+        hint.style.opacity = '0';
+        const rect = container.getBoundingClientRect();
+        spawnParticles(a.x + rect.left + a.w/2, a.y + rect.top + LINE_HEIGHT/2, 8);
+      }
+    }
+  }
+ 
+  for (let i = 0; i < letters.length; i++) {
+    const l = letters[i];
+    if (l.locked || isDragged(i)) continue;
+    const vx = (l.x - l.px) * DAMPING;
+    const vy = (l.y - l.py) * DAMPING;
+    l.px = l.x; l.py = l.y;
+    l.x += vx; l.y += vy + (gravityOn ? GRAVITY_STRENGTH : 0);
+  }
+ 
+  for (let iter = 0; iter < ITERATIONS; iter++) {
+    for (let i = 0; i < letters.length - 1; i++) {
+      const a = letters[i], b = letters[i+1];
+      if (a.locked && b.locked) continue;
+      const ax = a.x + a.w/2, ay = a.y + LINE_HEIGHT/2;
+      const bx = b.x + b.w/2, by = b.y + LINE_HEIGHT/2;
+      const dx = bx - ax, dy = by - ay;
+      const dist = Math.hypot(dx, dy) || 0.001;
+      const diff = (dist - restLengths[i]) / dist;
+      const aF = a.locked || isDragged(i);
+      const bF = b.locked || isDragged(i+1);
+      if (aF && !bF) { b.x -= dx*diff; b.y -= dy*diff; }
+      else if (!aF && bF) { a.x += dx*diff; a.y += dy*diff; }
+      else if (!aF && !bF) {
+        a.x += dx*diff*0.5; a.y += dy*diff*0.5;
+        b.x -= dx*diff*0.5; b.y -= dy*diff*0.5;
+      }
+    }
+  }
+ 
+  const RADIUS = 7;
+  for (let i = 0; i < letters.length; i++) {
+    if (letters[i].locked) continue;
+    const a = letters[i];
+    const acx = a.x + a.w/2, acy = a.y + LINE_HEIGHT/2;
+    for (let j = i+1; j < letters.length; j++) {
+      if (letters[j].locked || Math.abs(i-j) === 1) continue;
+      const b = letters[j];
+      const dx = (b.x+b.w/2)-acx, dy = (b.y+LINE_HEIGHT/2)-acy;
+      const dist = Math.hypot(dx, dy) || 0.001;
+      if (dist < RADIUS*2) {
+        const ov = (RADIUS*2-dist)/dist*0.5;
+        const aD = isDragged(i), bD = isDragged(j);
+        if (aD) { b.x += dx*ov; b.y += dy*ov; }
+        else if (bD) { a.x -= dx*ov; a.y -= dy*ov; }
+        else { a.x -= dx*ov; a.y -= dy*ov; b.x += dx*ov; b.y += dy*ov; }
+      }
+    }
+  }
+ 
+  const cRect = container.getBoundingClientRect();
+  const minX = -cRect.left, minY = -cRect.top;
+  const maxX = window.innerWidth - cRect.left, maxY = window.innerHeight - cRect.top;
+  const bounce = 0.4;
+  for (let i = 0; i < letters.length; i++) {
+    const l = letters[i];
+    if (l.locked || isDragged(i)) continue;
+    if (l.x < minX) { l.x = minX; l.px = l.x + (l.x-l.px)*bounce; }
+    if (l.x+l.w > maxX) { l.x = maxX-l.w; l.px = l.x + (l.x-l.px)*bounce; }
+    if (l.y < minY) { l.y = minY; l.py = l.y + (l.y-l.py)*bounce; }
+    if (l.y+LINE_HEIGHT > maxY) { l.y = maxY-LINE_HEIGHT; l.py = l.y + (l.y-l.py)*bounce; }
+  }
+}
+ 
+/* ───────────────────────────────────────────────
+   RENDER LOOP
+─────────────────────────────────────────────── */
+const FIXED_DT = 1/120, MAX_STEPS = 4;
+let accumulator = 0, lastTime = -1;
+ 
+function render(now) {
+  if (lastTime < 0) { lastTime = now; requestAnimationFrame(render); return; }
+  const dt = Math.min((now - lastTime) / 1000, MAX_STEPS * FIXED_DT);
+  lastTime = now;
+  accumulator += dt;
+  while (accumulator >= FIXED_DT) { simulate(); accumulator -= FIXED_DT; }
+ 
+  for (let i = 0; i < letters.length; i++) {
+    const l = letters[i];
+    if (!l.locked) {
+      els[i].classList.add('draggable');
+      if (!isDragged(i)) els[i].classList.add('free');
+      else els[i].classList.remove('free');
+    }
+    els[i].style.transform = `translate(${l.x}px,${l.y}px)`;
+  }
+ 
+  const unlockedCount = letters.filter(l => !l.locked).length;
+  const pct = Math.round((unlockedCount / letters.length) * 100);
+  document.getElementById('progressBar').style.width = pct + '%';
+  document.getElementById('pct-readout').textContent = pct + '%';
+ 
+  drawTrails();
+  updateParticles();
+ 
+  requestAnimationFrame(render);
+}
+ 
+/* ───────────────────────────────────────────────
+   BOOT
+─────────────────────────────────────────────── */
+setTimeout(() => {
+  document.getElementById('loader').classList.add('hidden');
+  setTimeout(() => document.getElementById('loader').remove(), 900);
+  requestAnimationFrame(render);
+  setTimeout(() => showToast('Drag a letter to unravel the text'), 1600);
+}, 1400);
+</script>
+</body>
+</html>
